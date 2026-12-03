@@ -485,13 +485,42 @@ function getCalStatus(){
 /* SALDO */
 function totalAnn(e){return(e.annY1||0)+(e.annY2||0)+(e.annY3||0)}
 function totalBig(e){return e.bigLeave||0}
-function deductAnn(e,days){
+function deductAnn(e,days,allowY3=true){
   let rem=days;
-  // Urutan: Y3 dulu (akan hangus), baru Y2, baru Y1
-  if(rem>0&&(e.annY3||0)>0){const y3=Math.min(e.annY3,rem);e.annY3=e.annY3-y3;rem-=y3;}
+  // Urutan: Y3 dulu (akan hangus, jika masih di tahun berjalan), baru Y2, baru Y1
+  if(allowY3&&rem>0&&(e.annY3||0)>0){const y3=Math.min(e.annY3,rem);e.annY3=e.annY3-y3;rem-=y3;}
   if(rem>0&&(e.annY2||0)>0){const y2=Math.min(e.annY2,rem);e.annY2=e.annY2-y2;rem-=y2;}
-  if(rem>0&&(e.annY1||0)>0){const y1=Math.min(e.annY1,rem);e.annY1=e.annY1-y1;}
+  if(rem>0&&(e.annY1||0)>0){const y1=Math.min(e.annY1,rem);e.annY1=e.annY1-y1;rem-=y1;}
   return e;
+}
+function deductAnnWithDates(e,dates,fallbackDays=0){
+  const curY=new Date().getFullYear();
+  const wds=(dates||[]).filter(d=>isWorkday(d));
+  let curDays=0,nextDays=0;
+  if(wds.length){
+    wds.forEach(d=>{
+      if(parseInt(d.slice(0,4),10)>curY)nextDays++;
+      else curDays++;
+    });
+  }else{
+    curDays=fallbackDays||0;
+  }
+  let rem=0;
+  if(curDays>0){
+    const before=(e.annY3||0)+(e.annY2||0)+(e.annY1||0);
+    deductAnn(e,curDays,true);
+    const after=(e.annY3||0)+(e.annY2||0)+(e.annY1||0);
+    rem+=Math.max(0,curDays-(before-after));
+  }
+  if(nextDays>0){
+    // Cuti yang pelaksanaannya di tahun depan tidak boleh memotong Y3 (hangus 31 Des);
+    // memotong Y2 (yang di Januari akan berpindah ke Y3) lalu Y1.
+    const before=(e.annY2||0)+(e.annY1||0);
+    deductAnn(e,nextDays,false);
+    const after=(e.annY2||0)+(e.annY1||0);
+    rem+=Math.max(0,nextDays-(before-after));
+  }
+  return {emp:e,remaining:rem,curDays,nextDays};
 }
 function restoreAnn(e,days){
   // Kembalikan ke Y1 (saldo terbaru)
@@ -2241,7 +2270,7 @@ function openLeaveForm(){
     </div>
     <div class="field"><label>Atasan</label><select id="lv-sup">${opts}</select></div>
     <div class="field"><label>Jenis Cuti</label>
-      <select id="lv-type">
+      <select id="lv-type" onchange="updWD()">
         <option value="Cuti Tahunan">Cuti Tahunan (Saldo: ${ann} hari)</option>
         <option value="Cuti Besar">Cuti Besar (Saldo: ${CE.bigLeave||0} hari)</option>
       </select>
@@ -2263,7 +2292,15 @@ function updWD(){
   const cnt=document.getElementById('lv-wd');if(!cnt)return;
   const dates=[...document.querySelectorAll('.lv-date')].map(d=>d.value).filter(Boolean);
   const wd=countWorkdays(dates);
-  cnt.textContent=dates.length?`${wd} hari kerja dari ${dates.length} hari kalender`:'';
+  if(!dates.length){cnt.textContent='';return;}
+  const curY=new Date().getFullYear();
+  const nextWD=dates.filter(d=>isWorkday(d)&&parseInt(d.slice(0,4),10)>curY).length;
+  const lvType=document.getElementById('lv-type')?.value;
+  let txt=`${wd} hari kerja dari ${dates.length} hari kalender`;
+  if(nextWD>0&&lvType==='Cuti Tahunan'&&(CE?.annY3||0)>0){
+    txt+=` · ⚠️ ${nextWD} hr di ${curY+1} memotong saldo Y2/Y1 (Y3 hangus 31 Des ${curY})`;
+  }
+  cnt.textContent=txt;
 }
 function addDate(){const r=document.createElement('div');r.className='date-row';r.innerHTML=`<input type="date" class="lv-date" min="${new Date().toISOString().split('T')[0]}" onchange="updWD()"><button class="btn btn-red btn-xs" onclick="rmDate(this)">−</button>`;document.getElementById('lv-dates').appendChild(r)}
 function rmDate(b){if(document.querySelectorAll('.date-row').length>1){b.parentElement.remove();updWD()}}
@@ -2278,8 +2315,18 @@ async function submitLeave(){
   if(!reason)return toast('Isi alasan cuti');
   const wdays=countWorkdays(dates);
   if(wdays===0)return toast('Tidak ada hari kerja dalam tanggal yang dipilih');
-  const bal=type==='Cuti Tahunan'?totalAnn(CE):(CE.bigLeave||0);
-  if(wdays>bal)return toast(`Saldo ${type} tidak cukup (${bal} hr tersisa)`);
+  if(type==='Cuti Tahunan'){
+    const sim=deductAnnWithDates({...CE},dates,wdays);
+    if(sim.remaining>0){
+      if(sim.nextDays>0&&(CE.annY3||0)>0){
+        return toast(`Saldo cuti tidak cukup untuk tahun ${new Date().getFullYear()+1} (saldo Y3 hangus 31 Desember dan tidak berlaku untuk cuti tahun depan)`);
+      }
+      return toast(`Saldo ${type} tidak cukup (${totalAnn(CE)} hr tersisa)`);
+    }
+  }else{
+    const bal=CE.bigLeave||0;
+    if(wdays>bal)return toast(`Saldo ${type} tidak cukup (${bal} hr tersisa)`);
+  }
   const sups=G('ess5_sups',[]);const sd=sups.find(s=>s.nik===sup);
   const iAmL1=sups.some(s=>s.dept===CE.dept&&s.nik===CE.nik&&s.level===1);
   const lvl2=iAmL1?null:sups.find(s=>s.dept===CE.dept&&s.level===2&&s.nik!==sup);
@@ -2340,7 +2387,7 @@ async function processAppr(lid,action){
     const e0=emps.find(x=>x.nik===l.empNik);
     if(e0){
       const d0=l.days||countWorkdays(l.dates||[]);
-      const sim=deductAnn({...e0},d0);
+      const sim=deductAnnWithDates({...e0},l.dates||[],d0).emp;
       usedPlan={y3:(e0.annY3||0)-sim.annY3,y2:(e0.annY2||0)-sim.annY2,y1:(e0.annY1||0)-sim.annY1};
     }
   }
@@ -2377,7 +2424,7 @@ async function processAppr(lid,action){
       const ei=emps.findIndex(x=>x.nik===l.empNik);
       if(ei>=0){
         if(l.leaveType==='Cuti Tahunan'){
-          emps[ei]=deductAnn(emps[ei],days);
+          emps[ei]=deductAnnWithDates(emps[ei],l.dates||[],days).emp;
           if(usedPlan){l.usedY1=usedPlan.y1;l.usedY2=usedPlan.y2;l.usedY3=usedPlan.y3;}
           balUpdate={nik:emps[ei].nik,annY1:emps[ei].annY1,annY2:emps[ei].annY2,annY3:emps[ei].annY3};
         } else if(l.leaveType==='Cuti Besar'){
