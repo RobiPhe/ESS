@@ -2249,16 +2249,22 @@ async function doCancel(id){
     renderLeave();renderDash();
   }catch(e){toast('Gagal: '+e.message);}
 }
+function sameDept(a,b){return(a||'').trim().toLowerCase()===(b||'').trim().toLowerCase()}
 function openLeaveForm(){
   const sups=G('ess5_sups',[]);
-  const iAmL1=sups.some(s=>s.dept===CE.dept&&s.nik===CE.nik&&s.level===1);
+  const deptSups=sups.filter(s=>sameDept(s.dept,CE.dept)&&s.nik!==CE.nik);
+  const iAmL1=sups.some(s=>sameDept(s.dept,CE.dept)&&s.nik===CE.nik&&Number(s.level)===1);
+  const lvl1=deptSups.filter(s=>Number(s.level)===1);
+  const lvl2=deptSups.filter(s=>Number(s.level)===2);
   let opts='';
   if(iAmL1){
-    const lvl2=sups.filter(s=>s.dept===CE.dept&&s.nik!==CE.nik&&s.level===2);
     opts=lvl2.length?lvl2.map(s=>`<option value="${s.nik}">${s.name} (${s.position||'Manager'})</option>`).join(''):'<option value="">-- Tidak ada atasan Level 2 --</option>';
+  } else if(lvl1.length){
+    opts=lvl1.map(s=>`<option value="${s.nik}">${s.name} (${s.position||'L1'})</option>`).join('');
+  } else if(lvl2.length){
+    opts=lvl2.map(s=>`<option value="${s.nik}">${s.name} (${s.position||'Manager'})</option>`).join('');
   } else {
-    const lvl1=sups.filter(s=>s.dept===CE.dept&&s.nik!==CE.nik&&s.level===1);
-    opts=lvl1.length?lvl1.map(s=>`<option value="${s.nik}">${s.name} (${s.position||'L1'})</option>`).join(''):'<option value="">-- Tidak ada atasan --</option>';
+    opts='<option value="">-- Tidak ada atasan --</option>';
   }
   const today=new Date().toISOString().split('T')[0];const ann=totalAnn(CE);
   openMo(`<div class="modal-title">Ajukan Cuti</div>
@@ -2327,9 +2333,10 @@ async function submitLeave(){
     const bal=CE.bigLeave||0;
     if(wdays>bal)return toast(`Saldo ${type} tidak cukup (${bal} hr tersisa)`);
   }
-  const sups=G('ess5_sups',[]);const sd=sups.find(s=>s.nik===sup);
-  const iAmL1=sups.some(s=>s.dept===CE.dept&&s.nik===CE.nik&&s.level===1);
-  const lvl2=iAmL1?null:sups.find(s=>s.dept===CE.dept&&s.level===2&&s.nik!==sup);
+  const sups=G('ess5_sups',[]);const sd=sups.find(s=>sameDept(s.dept,CE.dept)&&s.nik===sup)||sups.find(s=>s.nik===sup);
+  const iAmL1=sups.some(s=>sameDept(s.dept,CE.dept)&&s.nik===CE.nik&&Number(s.level)===1);
+  const pickedIsL2=sd&&Number(sd.level)===2;
+  const lvl2=(iAmL1||pickedIsL2)?null:sups.find(s=>sameDept(s.dept,CE.dept)&&Number(s.level)===2&&s.nik!==sup);
   try{
     const result=await api('POST','leaves',{
       emp_nik:CE.nik,leave_type:type,dates,reason,
