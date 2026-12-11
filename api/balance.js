@@ -2,6 +2,49 @@
 const getSupabase = require('./_db');
 const supabase = getSupabase();
 
+const CONFIG_YEAR = 1900;
+const CONFIG_DATE = '1900-01-01';
+
+// Helper waktu WIB (UTC+7) agar akurat di server Vercel (UTC)
+function getNowWIB() {
+  return new Date(Date.now() + 7 * 60 * 60 * 1000);
+}
+
+async function readAnnConfig() {
+  const { data, error } = await supabase
+    .from('work_calendar')
+    .select('description')
+    .eq('year', CONFIG_YEAR)
+    .eq('date', CONFIG_DATE)
+    .limit(1);
+  if (error) throw error;
+  if (data && data.length > 0 && data[0].description) {
+    try {
+      const parsed = JSON.parse(data[0].description);
+      return {
+        pending: parsed.pending || null,
+        history: Array.isArray(parsed.history) ? parsed.history : []
+      };
+    } catch (_) {}
+  }
+  return { pending: null, history: [] };
+}
+
+async function writeAnnConfig(cfg) {
+  const payload = JSON.stringify({
+    pending: cfg.pending || null,
+    history: Array.isArray(cfg.history) ? cfg.history : []
+  });
+  await supabase
+    .from('work_calendar')
+    .delete()
+    .eq('date', CONFIG_DATE);
+  const { error } = await supabase
+    .from('work_calendar')
+    .insert({ year: CONFIG_YEAR, date: CONFIG_DATE, description: payload });
+  if (error) throw error;
+}
+
 module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,OPTIONS');
@@ -11,37 +54,21 @@ module.exports = async function handler(req, res) {
   try {
     // ── GET: Ambil status antrean update masal & riwayat rollover ─────────
     if (req.method === 'GET') {
-      const currentYear = new Date().getFullYear();
+      const nowWIB = getNowWIB();
+      const currentYear = nowWIB.getUTCFullYear();
       const targetYear = currentYear + 1;
-      const targetDate = `${targetYear}-01-01`;
 
-      const [pendingRes, configRes, calRes] = await Promise.all([
-        supabase.from('big_leave_log')
-          .select('*')
-          .eq('type', 'ann_bulk_pending')
-          .eq('log_date', targetDate)
-          .order('created_at', { ascending: false })
-          .limit(1),
-        supabase.from('big_leave_log')
-          .select('*')
-          .eq('type', 'ann_year_shift')
-          .order('created_at', { ascending: false })
-          .limit(10),
+      const [cfg, calRes] = await Promise.all([
+        readAnnConfig(),
         supabase.from('work_calendar')
           .select('date')
           .eq('year', targetYear)
           .limit(1)
       ]);
 
-      const pendingRecord = (pendingRes.data && pendingRes.data[0]) || null;
-      let pendingInfo = null;
-      if (pendingRecord) {
-        try {
-          pendingInfo = JSON.parse(pendingRecord.note);
-        } catch (_) {
-          pendingInfo = { note: pendingRecord.note, amount: pendingRecord.amount };
-        }
-      }
+      const pendingInfo = (cfg.pending && Number(cfg.pending.year) === targetYear)
+        ? cfg.pending
+        : cfg.pending;
 
       return res.status(200).json({
         ok: true,
@@ -49,9 +76,7 @@ module.exports = async function handler(req, res) {
         targetYear,
         hasCalendar: Boolean(calRes.data && calRes.data.length > 0),
         pending: pendingInfo,
-        history: (configRes.data || []).map(r => {
-          try { return JSON.parse(r.note); } catch (_) { return { year: r.amount, date: r.log_date }; }
-        })
+        history: cfg.history.slice(0, 10)
       });
     }
 
@@ -76,44 +101,26 @@ module.exports = async function handler(req, res) {
       // ── AKSI 1: Rollover otomatis tahun baru (Y3 hangus, Y2->Y3, Y1->Y2, Y1=pending)
       // Rollover HANYA boleh berjalan saat memasuki tahun baru (bulan Januari)
       if (action === 'rollover') {
-        const now = new Date();
-        const currentYear = now.getFullYear();
-        const currentMonth = now.getMonth(); // 0 = Januari
+        const nowWIB = getNowWIB();
+        const currentYear = nowWIB.getUTCFullYear();
+        const currentMonth = nowWIB.getUTCMonth(); // 0 = Januari
 
         // Jika belum masuk bulan Januari pada pergantian tahun baru, abaikan
         if (currentMonth !== 0) {
           return res.status(200).json({ ok: true, skipped: true, reason: 'Rollover hanya berjalan di bulan Januari saat tahun baru' });
         }
 
-        const targetDate = `${currentYear}-01-01`;
+        const cfg = await readAnnConfig();
 
         // Cek apakah rollover tahun ini sudah dieksekusi di database
-        const { data: doneLog } = await supabase.from('big_leave_log')
-          .select('id')
-          .eq('type', 'ann_year_shift')
-          .eq('amount', currentYear)
-          .limit(1);
-
-        if (doneLog && doneLog.length > 0) {
+        if (cfg.history.some(h => Number(h.year) === currentYear)) {
           return res.status(200).json({ ok: true, alreadyDone: true, year: currentYear });
         }
 
         // Ambil pending update masal untuk 1 Januari tahun ini jika ada
-        const { data: pLog } = await supabase.from('big_leave_log')
-          .select('*')
-          .eq('type', 'ann_bulk_pending')
-          .eq('log_date', targetDate)
-          .order('created_at', { ascending: false })
-          .limit(1);
-
-        let bulkPlan = null;
-        if (pLog && pLog.length > 0) {
-          try {
-            bulkPlan = JSON.parse(pLog[0].note);
-          } catch (_) {
-            bulkPlan = { amount: pLog[0].amount, year: currentYear };
-          }
-        }
+        const bulkPlan = (cfg.pending && Number(cfg.pending.year) === currentYear)
+          ? cfg.pending
+          : null;
 
         // Ambil semua karyawan
         const { data: emps, error: empErr } = await supabase
@@ -142,17 +149,11 @@ module.exports = async function handler(req, res) {
               const eligMonth = jd.getMonth(); // 0 = Jan ... 11 = Des
 
               if (eligYear > currentYear) {
-                // Belum genap 1 tahun di tahun ini (misal masuk 2026, hak baru timbul 2027)
                 add = 0;
               } else if (eligYear === currentYear) {
-                // Genap 1 tahun di tahun berjalan:
-                // Sisa bulan dihitung dari bulan timbul hak cuti (eligMonth) hingga Desember (12 - eligMonth)
-                // Jika sisa bulan >= kuota full year, dapat kuota penuh (contoh: masuk April 2026 -> hak timbul April 2027 -> sisa 9 bulan >= 6 hari -> dapat 6 hari)
-                // Jika sisa bulan < kuota full year, dapat sisa bulannya (contoh: masuk Okt 2026 -> hak timbul Okt 2027 -> sisa 3 bulan < 6 hari -> dapat 3 hari)
                 const sisaBulan = 12 - eligMonth;
                 add = Math.min(add, Math.max(0, sisaBulan));
               }
-              // Jika eligYear < currentYear -> sudah bekerja lebih dari 1 tahun penuh -> dapat full add
             }
             newY1 = Math.max(0, add);
           }
@@ -166,21 +167,17 @@ module.exports = async function handler(req, res) {
 
         await Promise.all(updates);
 
-        // Tandai rollover tahun ini telah selesai di big_leave_log
-        await supabase.from('big_leave_log').insert({
-          emp_nik: 'SYS_ANN',
-          type: 'ann_year_shift',
-          amount: currentYear,
-          note: JSON.stringify({
-            year: currentYear,
-            executedAt: now.toISOString(),
-            totalEmployees: emps.length,
-            totalExpiredY3,
-            bulkApplied: Boolean(bulkPlan),
-            bulkAmount: bulkPlan ? bulkPlan.amount : 0
-          }),
-          log_date: targetDate
+        // Catat rollover tahun ini selesai & bersihkan pending tahun ini
+        cfg.history.unshift({
+          year: currentYear,
+          executedAt: new Date().toISOString(),
+          totalEmployees: (emps || []).length,
+          totalExpiredY3,
+          bulkApplied: Boolean(bulkPlan),
+          bulkAmount: bulkPlan ? bulkPlan.amount : 0
         });
+        if (bulkPlan) cfg.pending = null;
+        await writeAnnConfig(cfg);
 
         return res.status(200).json({
           ok: true,
@@ -192,19 +189,18 @@ module.exports = async function handler(req, res) {
       }
 
       // ── AKSI 2: Update masal cuti tahunan (Dijadwalkan di Desember untuk 1 Jan)
-      const targetYear = parseInt(year);
-      const days = parseInt(amount);
+      const targetYear = parseInt(year, 10);
+      const days = parseInt(amount, 10);
       if (!days || days < 1) return res.status(400).json({ error: 'Jumlah hari tidak valid (minimal 1 hari)' });
       if (!targetYear) return res.status(400).json({ error: 'Tahun update tidak valid' });
 
-      const now = new Date();
-      const currentYear = now.getFullYear();
-      const currentMonth = now.getMonth(); // 0 = Jan, 11 = Des
+      const nowWIB = getNowWIB();
+      const currentMonth = nowWIB.getUTCMonth(); // 0 = Jan, 11 = Des
 
-      // Aturan 1: Update masal harus dilakukan di bulan Desember (atau tahun target adalah tahun baru)
+      // Aturan 1: Update masal harus dilakukan di bulan Desember
       if (currentMonth !== 11) {
         return res.status(400).json({
-          error: `Update masal cuti tahunan hanya dapat dilakukan pada bulan Desember setelah kesepakatan kalender kerja & cuti (Bulan saat ini: ${now.toLocaleDateString('id-ID', { month: 'long' })}).`
+          error: `Update masal cuti tahunan hanya dapat dilakukan pada bulan Desember setelah kesepakatan kalender kerja & cuti (Bulan saat ini: ${new Date().toLocaleDateString('id-ID', { month: 'long', timeZone: 'Asia/Jakarta' })}).`
         });
       }
 
@@ -221,31 +217,19 @@ module.exports = async function handler(req, res) {
         });
       }
 
-      // Simpan jadwal update masal ke big_leave_log untuk dieksekusi 1 Januari
+      // Simpan jadwal update masal ke konfigurasi sistem (work_calendar 1900-01-01)
       const targetEffectiveDate = `${targetYear}-01-01`;
       const schedulePayload = {
         amount: days,
         year: targetYear,
         dept: dept || 'ALL',
-        scheduledAt: now.toISOString(),
+        scheduledAt: new Date().toISOString(),
         effectiveDate: targetEffectiveDate
       };
 
-      // Hapus jika sudah pernah ada antrean untuk tanggal efektif yang sama
-      await supabase.from('big_leave_log')
-        .delete()
-        .eq('type', 'ann_bulk_pending')
-        .eq('log_date', targetEffectiveDate);
-
-      // Simpan antrean baru
-      const { error: insErr } = await supabase.from('big_leave_log').insert({
-        emp_nik: 'SYS_ANN',
-        type: 'ann_bulk_pending',
-        amount: days,
-        note: JSON.stringify(schedulePayload),
-        log_date: targetEffectiveDate
-      });
-      if (insErr) throw insErr;
+      const cfg = await readAnnConfig();
+      cfg.pending = schedulePayload;
+      await writeAnnConfig(cfg);
 
       // Hitung pratinjau jumlah karyawan tetap yang akan mendapatkan kuota
       let q = supabase.from('employees').select('nik').eq('status', 'tetap');
