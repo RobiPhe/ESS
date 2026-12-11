@@ -1327,12 +1327,14 @@ function renderAdmDashboard(){
         backgroundColor:['#f59e0b','#22c55e','#ef4444','#6b7280'],borderWidth:0,hoverOffset:6}]
     },options:{responsive:true,maintainAspectRatio:false,cutout:'65%',plugins:{legend:{position:'right',labels:{boxWidth:10,padding:10}}}}});
 
+    const shortDept=lbl=>{const s=String(lbl||'');return s.length>15?s.slice(0,15).trim()+'...':s;};
+
     // Headcount horizontal bar
     destroyChart('headcount');
     const hc=document.getElementById('chart-headcount');
     if(hc)_admCharts['headcount']=new Chart(hc,{type:'bar',data:{
       labels:depts,datasets:[{label:'Karyawan',data:deptHeadcount,backgroundColor:'rgba(45,91,227,.6)',borderRadius:4,borderSkipped:false}]
-    },options:{indexAxis:'y',responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},scales:{x:{grid:{color:gridColor},ticks:{stepSize:1,precision:0}},y:{grid:{color:gridColor}}}}});
+    },options:{indexAxis:'y',responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{title:items=>items.length?items[0].label:''}}},scales:{x:{grid:{color:gridColor},ticks:{stepSize:1,precision:0}},y:{grid:{color:gridColor},ticks:{autoSkip:false,callback:function(v){return shortDept(this.getLabelForValue(v));}}}}}});
 
     // Dept avg annual leave bar
     destroyChart('dept-ann');
@@ -1342,7 +1344,7 @@ function renderAdmDashboard(){
         {label:'Rata-rata Saldo Ann',data:deptAvgAnn,backgroundColor:'rgba(59,130,246,.6)',borderRadius:4,borderSkipped:false},
         {label:'Punya Y3',data:deptY3,backgroundColor:'rgba(239,68,68,.5)',borderRadius:4,borderSkipped:false,type:'bar'}
       ]
-    },options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:'top',labels:{boxWidth:10,padding:10}}},scales:{x:{grid:{color:gridColor}},y:{grid:{color:gridColor}}}}});
+    },options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{position:'top',labels:{boxWidth:10,padding:10}},tooltip:{callbacks:{title:items=>items.length?items[0].label:''}}},scales:{x:{grid:{color:gridColor},ticks:{autoSkip:false,maxRotation:35,callback:function(v){return shortDept(this.getLabelForValue(v));}}},y:{grid:{color:gridColor}}}}});
   });
 }
 
