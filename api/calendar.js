@@ -23,9 +23,13 @@ module.exports = async function handler(req, res) {
     if (req.method === 'POST') {
       const { year, holidays } = req.body || {};
       if (!year || !holidays) return res.status(400).json({ error: 'year dan holidays wajib' });
-      await supabase.from('work_calendar').delete().eq('year', parseInt(year));
-      const rows = Object.entries(holidays).map(([date, description]) => ({ year: parseInt(year), date, description: description || '' }));
+      const targetYear = parseInt(year, 10);
+      await supabase.from('work_calendar').delete().eq('year', targetYear);
+      const rows = Object.entries(holidays).map(([date, description]) => ({ year: targetYear, date, description: description || '' }));
       if (!rows.length) return res.status(200).json({ ok: true, inserted: 0 });
+      // Bersihkan juga tanggal yang sama jika sebelumnya tersimpan di tahun lain (misal akibat salah pilih dropdown)
+      const dates = rows.map(r => r.date);
+      await supabase.from('work_calendar').delete().in('date', dates);
       const { error } = await supabase.from('work_calendar').insert(rows);
       if (error) throw error;
       return res.status(200).json({ ok: true, inserted: rows.length });
