@@ -2002,10 +2002,10 @@ async function saveHoliday(year){
   const cal=G('ess5_calendar',{});if(!cal[String(year)])cal[String(year)]=[];
   if(cal[String(year)].find(h=>h.date===date))return toast('Tanggal sudah ada');
   try{
-    const holidays={};cal[String(year)].forEach(h=>{holidays[h.date]=h.note||h.type||'';});
+    const holidays={};cal[String(year)].forEach(h=>{holidays[h.date]=h.note||h.description||h.type||'';});
     holidays[date]=note||type;
     await api('POST','calendar',{year,holidays});
-    cal[String(year)].push({date,type,note});S('ess5_calendar',cal);
+    cal[String(year)].push({date,type,note,description:note||type});S('ess5_calendar',cal);
     closeMo();toast('Hari libur ditambahkan ✓');renderAdminCalendar();refreshBadge();
   }catch(e){toast('Gagal: '+e.message);}
 }
@@ -2014,11 +2014,36 @@ async function deleteHoliday(year,date){
   const cal=G('ess5_calendar',{});if(!cal[String(year)])return;
   try{
     const remaining={};
-    cal[String(year)].filter(h=>h.date!==date).forEach(h=>{remaining[h.date]=h.note||h.type||'';});
+    cal[String(year)].filter(h=>h.date!==date).forEach(h=>{remaining[h.date]=h.note||h.description||h.type||'';});
     await api('POST','calendar',{year,holidays:remaining});
     cal[String(year)]=cal[String(year)].filter(h=>h.date!==date);
     S('ess5_calendar',cal);toast('Dihapus');renderAdminCalendar();
   }catch(e){toast('Gagal: '+e.message);}
+}
+function parseHolDate(raw){
+  if(!raw)return null;
+  const s=raw.trim().replace(/^["'\uFEFF]+|["']+$/g,'');
+  let m;
+  // YYYY-MM-DD or YYYY/MM/DD
+  if((m=s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/))){
+    return `${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`;
+  }
+  // DD/MM/YYYY or DD-MM-YYYY
+  if((m=s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/))){
+    const d=parseInt(m[1],10),mo=parseInt(m[2],10),y=m[3];
+    if(mo>=1&&mo<=12&&d>=1&&d<=31)return `${y}-${String(mo).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+    if(d>=1&&d<=12&&mo>=1&&mo<=31)return `${y}-${String(d).padStart(2,'0')}-${String(mo).padStart(2,'0')}`;
+  }
+  // DD-MMM-YY or DD-MMM-YYYY (format Excel seperti 1-Jan-27 atau 17-Aug-2027)
+  if((m=s.match(/^(\d{1,2})[-\s/]([a-zA-Z]{3,})[-\s/](\d{2,4})$/))){
+    const mmap={jan:1,feb:2,mar:3,apr:4,may:5,mei:5,jun:6,jul:7,aug:8,agu:8,agt:8,sep:9,oct:10,okt:10,nov:11,dec:12,des:12};
+    const mo=mmap[m[2].toLowerCase().slice(0,3)];
+    if(mo){
+      const y=m[3].length===2?'20'+m[3]:m[3];
+      return `${y}-${String(mo).padStart(2,'0')}-${m[1].padStart(2,'0')}`;
+    }
+  }
+  return null;
 }
 async function importHolidayCSV(inp){
   const f=inp.files[0];if(!f)return;
@@ -2027,19 +2052,36 @@ async function importHolidayCSV(inp){
   const r=new FileReader();
   r.onload=async ev=>{
     const cal=G('ess5_calendar',{});if(!cal[String(year)])cal[String(year)]=[];
-    const holidays={};cal[String(year)].forEach(h=>{holidays[h.date]=h.note||h.type||'';});
-    let added=0;
-    ev.target.result.split('\n').filter(Boolean).forEach(line=>{
-      const p=line.split(',').map(s=>s.trim().replace(/"/g,''));
-      if(!p[0]||!p[0].match(/^\d{4}-\d{2}-\d{2}$/))return;
-      if(holidays[p[0]])return;
-      holidays[p[0]]=p[2]||p[1]||'';
-      cal[String(year)].push({date:p[0],type:p[1]||'Cuti Bersama',note:p[2]||''});
+    const holidays={};cal[String(year)].forEach(h=>{holidays[h.date]=h.note||h.description||h.type||'';});
+    let added=0,updated=0;
+    const text=(ev.target.result||'').replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
+    text.split('\n').filter(Boolean).forEach(line=>{
+      const delim=line.includes(';')&&!line.includes(',')?';':(line.includes('\t')&&!line.includes(',')?'\t':',');
+      const p=line.split(delim).map(s=>s.trim().replace(/^["']|["']$/g,''));
+      const iso=parseHolDate(p[0]);
+      if(!iso)return;
+      const desc=p[2]||p[1]||'';
+      if(holidays[iso]!==undefined){
+        if(desc&&holidays[iso]!==desc){
+          holidays[iso]=desc;
+          const idx=cal[String(year)].findIndex(h=>h.date===iso);
+          if(idx>=0)cal[String(year)][idx]={date:iso,type:p[1]||'Cuti Bersama',note:p[2]||'',description:desc};
+          updated++;
+        }
+        return;
+      }
+      holidays[iso]=desc;
+      cal[String(year)].push({date:iso,type:p[1]||'Cuti Bersama',note:p[2]||'',description:desc});
       added++;
     });
+    inp.value='';
+    if(added===0&&updated===0){
+      return toast('Tidak ada tanggal valid ditemukan. Pastikan format tanggal YYYY-MM-DD atau DD/MM/YYYY');
+    }
     try{
       await api('POST','calendar',{year,holidays});
-      S('ess5_calendar',cal);toast(`✓ ${added} hari libur ditambahkan`);
+      S('ess5_calendar',cal);
+      toast(`✓ ${added} hari libur ditambahkan${updated?`, ${updated} diperbarui`:''}`);
       renderAdminCalendar();refreshBadge();
     }catch(e){toast('Gagal: '+e.message);}
   };
