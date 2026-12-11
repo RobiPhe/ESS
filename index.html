@@ -1637,8 +1637,8 @@ function renderAdminLeaves(){
     <thead><tr><th>Tgl Ajuan</th><th>NIK</th><th>Nama</th><th>Dept</th><th>Jenis</th><th>Tgl Cuti</th><th>Hr Kerja</th><th>Kategori</th><th>Status</th><th>Catatan</th></tr></thead>
     <tbody>${leaves.map(l=>{
       const e=emps.find(x=>x.nik===l.empNik)||{name:'-',dept:'-'};
-      const sb={pending:'b-pending',approved:'b-approved',rejected:'b-rejected',cancelled:'b-cancelled'}[l.status];
-      const sl={pending:'Menunggu',approved:'Disetujui',rejected:'Ditolak',cancelled:'Dibatalkan'}[l.status];
+      const sb={pending:'b-pending',approved1:'b-yellow',approved:'b-approved',rejected:'b-rejected',cancelled:'b-cancelled'}[l.status]||'b-pending';
+      const sl={pending:'Menunggu',approved1:'Menunggu L2',approved:'Disetujui',rejected:'Ditolak',cancelled:'Dibatalkan'}[l.status]||l.status;
       const cat=leaveCategory(l);const wdays=countWorkdays(l.dates||[]);
       return `<tr><td>${fmtDate(l.appliedAt)}</td><td>${l.empNik}</td><td>${e.name}</td><td>${e.dept}</td><td>${l.leaveType}</td>
         <td style="white-space:nowrap">${formatDates(l.dates)}</td><td><b>${wdays}</b></td>
@@ -2837,7 +2837,7 @@ function exportLeaves(){
   const rows=[toCSV(['Tgl Ajuan','NIK','Nama','Departemen','Jenis Cuti','Tanggal Cuti','Hari Kerja','Hari Kalender','Kategori','Status','Catatan'])];
   leaves.forEach(l=>{
     const e=emps.find(x=>x.nik===l.empNik)||{name:'-',dept:'-'};
-    const cat=leaveCategory(l);const sl={pending:'Menunggu',approved:'Disetujui',rejected:'Ditolak',cancelled:'Dibatalkan'}[l.status]||l.status;
+    const cat=leaveCategory(l);const sl={pending:'Menunggu',approved1:'Menunggu L2',approved:'Disetujui',rejected:'Ditolak',cancelled:'Dibatalkan'}[l.status]||l.status;
     rows.push(toCSV([fmtDate(l.appliedAt),l.empNik,e.name,e.dept,l.leaveType,formatDates(l.dates),countWorkdays(l.dates||[]),(l.dates||[]).length,cat.lbl,sl,l.cancelReason||l.note||'']));
   });
   dlCSV(`pengajuan_cuti_${new Date().toISOString().slice(0,10)}.csv`,rows);toast('✓ Export berhasil');
