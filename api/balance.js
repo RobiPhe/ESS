@@ -122,70 +122,97 @@ module.exports = async function handler(req, res) {
           ? cfg.pending
           : null;
 
-        // Ambil semua karyawan
-        const { data: emps, error: empErr } = await supabase
-          .from('employees')
-          .select('nik, name, dept, status, join_date, ann_y1, ann_y2, ann_y3');
-        if (empErr) throw empErr;
-
-        let totalExpiredY3 = 0;
-        const updates = (emps || []).map(e => {
-          const oldY3 = e.ann_y3 || 0;
-          const oldY2 = e.ann_y2 || 0;
-          const oldY1 = e.ann_y1 || 0;
-          totalExpiredY3 += oldY3;
-
-          // Pergeseran: Y3 hangus, Y2 masuk ke Y3, Y1 masuk ke Y2
-          const newY3 = oldY2;
-          const newY2 = oldY1;
-          let newY1 = 0;
-
-          // Jika ada update masal yang dijadwalkan untuk 1 Januari tahun ini:
-          if (bulkPlan && (e.status === 'tetap' || bulkPlan.includeContract)) {
-            let add = Number(bulkPlan.amount || 0);
-            if (e.join_date) {
-              const jd = new Date(e.join_date + 'T12:00:00');
-              const eligYear = jd.getFullYear() + 1;
-              const eligMonth = jd.getMonth(); // 0 = Jan ... 11 = Des
-
-              if (eligYear > currentYear) {
-                add = 0;
-              } else if (eligYear === currentYear) {
-                const sisaBulan = 12 - eligMonth;
-                add = Math.min(add, Math.max(0, sisaBulan));
-              }
-            }
-            newY1 = Math.max(0, add);
-          }
-
-          return supabase.from('employees').update({
-            ann_y3: newY3,
-            ann_y2: newY2,
-            ann_y1: newY1
-          }).eq('nik', e.nik);
-        });
-
-        await Promise.all(updates);
-
-        // Catat rollover tahun ini selesai & bersihkan pending tahun ini
-        cfg.history.unshift({
+        // Kunci lebih awal agar tidak terjadi double-rollover jika 2 user login bersamaan di 1 Januari
+        const lockEntry = {
           year: currentYear,
           executedAt: new Date().toISOString(),
-          totalEmployees: (emps || []).length,
-          totalExpiredY3,
-          bulkApplied: Boolean(bulkPlan),
-          bulkAmount: bulkPlan ? bulkPlan.amount : 0
-        });
-        if (bulkPlan) cfg.pending = null;
+          inProgress: true
+        };
+        cfg.history.unshift(lockEntry);
         await writeAnnConfig(cfg);
 
-        return res.status(200).json({
-          ok: true,
-          shiftedYear: currentYear,
-          totalUpdated: updates.length,
-          totalExpiredY3,
-          bulkApplied: Boolean(bulkPlan)
-        });
+        try {
+          // Ambil semua karyawan
+          const { data: emps, error: empErr } = await supabase
+            .from('employees')
+            .select('nik, name, dept, status, join_date, ann_y1, ann_y2, ann_y3');
+          if (empErr) throw empErr;
+
+          let totalExpiredY3 = 0;
+          const payloads = (emps || []).map(e => {
+            const oldY3 = e.ann_y3 || 0;
+            const oldY2 = e.ann_y2 || 0;
+            const oldY1 = e.ann_y1 || 0;
+            totalExpiredY3 += oldY3;
+
+            // Pergeseran: Y3 hangus, Y2 masuk ke Y3, Y1 masuk ke Y2
+            const newY3 = oldY2;
+            const newY2 = oldY1;
+            let newY1 = 0;
+
+            // Jika ada update masal yang dijadwalkan untuk 1 Januari tahun ini:
+            if (bulkPlan && (e.status === 'tetap' || bulkPlan.includeContract)) {
+              let add = Number(bulkPlan.amount || 0);
+              if (e.join_date) {
+                const jd = new Date(String(e.join_date).slice(0, 10) + 'T12:00:00');
+                const eligYear = jd.getFullYear() + 1;
+                const eligMonth = jd.getMonth(); // 0 = Jan ... 11 = Des
+
+                if (eligYear > currentYear) {
+                  add = 0;
+                } else if (eligYear === currentYear) {
+                  const sisaBulan = 12 - eligMonth;
+                  add = Math.min(add, Math.max(0, sisaBulan));
+                }
+              }
+              newY1 = Math.max(0, add);
+            }
+
+            return { nik: e.nik, ann_y3: newY3, ann_y2: newY2, ann_y1: newY1 };
+          });
+
+          // Eksekusi update dalam batch per 20 karyawan agar aman dari rate limit / timeout
+          const BATCH_SIZE = 20;
+          for (let i = 0; i < payloads.length; i += BATCH_SIZE) {
+            const batch = payloads.slice(i, i + BATCH_SIZE);
+            const results = await Promise.all(
+              batch.map(p =>
+                supabase.from('employees').update({
+                  ann_y3: p.ann_y3,
+                  ann_y2: p.ann_y2,
+                  ann_y1: p.ann_y1
+                }).eq('nik', p.nik)
+              )
+            );
+            const failed = results.find(r => r && r.error);
+            if (failed) throw failed.error;
+          }
+
+          // Perbarui catatan rollover tahun ini dengan hasil akhir & bersihkan pending tahun ini
+          cfg.history[0] = {
+            year: currentYear,
+            executedAt: new Date().toISOString(),
+            totalEmployees: payloads.length,
+            totalExpiredY3,
+            bulkApplied: Boolean(bulkPlan),
+            bulkAmount: bulkPlan ? bulkPlan.amount : 0
+          };
+          if (bulkPlan) cfg.pending = null;
+          await writeAnnConfig(cfg);
+
+          return res.status(200).json({
+            ok: true,
+            shiftedYear: currentYear,
+            totalUpdated: payloads.length,
+            totalExpiredY3,
+            bulkApplied: Boolean(bulkPlan)
+          });
+        } catch (rollErr) {
+          // Rollback lock jika terjadi error sebelum selesai
+          cfg.history = cfg.history.filter(h => !(Number(h.year) === currentYear && h.inProgress));
+          await writeAnnConfig(cfg).catch(() => {});
+          throw rollErr;
+        }
       }
 
       // ── AKSI 2: Update masal cuti tahunan (Dijadwalkan di Desember untuk 1 Jan)

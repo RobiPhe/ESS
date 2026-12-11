@@ -477,8 +477,8 @@ function leaveGapWD(appliedAt,dates){
 function leaveCategory(l){const gap=leaveGapWD(l.appliedAt,l.dates);return gap>=6?{lbl:'Cuti Terencana',cls:'b-planned'}:{lbl:'Potong Cuti',cls:'b-deduct'}}
 function getCalStatus(){
   const now=new Date();const y=now.getFullYear();const m=now.getMonth();const ny=y+1;const cal=G('ess5_calendar',{});
-  if(m>=10&&!cal[ny])return{cls:'cal-warn',txt:`⚠ Kalender ${ny} belum diinput`};
-  if(m===0&&!cal[y])return{cls:'cal-err',txt:`🔴 Kalender ${y} belum diinput!`};
+  if(m>=10&&(!cal[ny]||!cal[ny].length))return{cls:'cal-warn',txt:`⚠ Kalender ${ny} belum diinput`};
+  if(m===0&&(!cal[y]||!cal[y].length))return{cls:'cal-err',txt:`🔴 Kalender ${y} belum diinput!`};
   return{cls:'cal-ok',txt:`🟢 Kalender ${y} aktif`};
 }
 
@@ -530,7 +530,7 @@ function restoreAnn(e,days){
 
 function bigAccrualDate(permanentDate, cycle){
   // Hak cuti besar timbul saat GENAP 5 tahun sejak diangkat karyawan tetap (dan tiap 5 tahun berikutnya)
-  const d = new Date(permanentDate + ' 12:00:00');
+  const d = new Date(String(permanentDate).slice(0,10) + 'T12:00:00');
   return new Date(d.getFullYear() + 5 * cycle, d.getMonth(), d.getDate(), 12, 0, 0);
 }
 
@@ -646,7 +646,7 @@ function checkBigLeaveWarning(){
       note:`Peringatan November: ${e.bigLeave} hari cuti besar hangus 31 Desember (${tag})`}).catch(()=>{});
     pushNotif(e.nik,'⚠️ Peringatan Cuti Besar',
       `${e.bigLeave} hari saldo cuti besar Anda akan hangus pada 31 Desember ${yr}. Segera gunakan sebelum hangus!`,null);
-    G('ess5_sups',[]).filter(s=>s.dept===e.dept).forEach(s=>pushNotif(s.nik,'Peringatan Cuti Besar Bawahan',`${e.name}: ${e.bigLeave} hari cuti besar akan hangus 31 Desember ${yr}.`,null));
+    G('ess5_sups',[]).filter(s=>sameDept(s.dept,e.dept)).forEach(s=>pushNotif(s.nik,'Peringatan Cuti Besar Bawahan',`${e.name}: ${e.bigLeave} hari cuti besar akan hangus 31 Desember ${yr}.`,null));
   });
 }
 function checkDecWarnings(){
@@ -718,7 +718,8 @@ async function doLogin(){
     await loadAllData();
     if(CE) CE=G('ess5_emps',[]).find(e=>e.nik===CU.nik)||CE;
     await yearShift();
-    if(!isSysUser()){checkBigLeaveAccrual();checkBigLeaveExpiry();checkBigLeaveWarning();checkDecWarnings();}
+    checkBigLeaveAccrual();checkBigLeaveExpiry();checkBigLeaveWarning();
+    if(!isSysUser()){checkDecWarnings();}
     checkCalReminder();
     buildApp();
     if(window._ar)clearInterval(window._ar);
@@ -727,8 +728,8 @@ async function doLogin(){
         await loadAllData();
         if(!isSysUser()&&CE){
           CE=G('ess5_emps',[]).find(e=>e.nik===CU.nik)||CE;
-          checkBigLeaveAccrual();checkBigLeaveExpiry();checkBigLeaveWarning();
         }
+        checkBigLeaveAccrual();checkBigLeaveExpiry();checkBigLeaveWarning();
         const active=document.querySelector('.page.active');
         if(active)refreshPage(active.id.replace('page-',''));
         refreshBadge();
@@ -1176,7 +1177,7 @@ function renderAdmDashboard(){
   if(ci){
     const nextY=now.getFullYear()+1;
     const cal=G('ess5_calendar',{});
-    if((now.getMonth()>=10)&&!cal[nextY])
+    if((now.getMonth()>=10)&&(!cal[nextY]||!cal[nextY].length))
       ci.innerHTML=`<div class="cal-status cal-warn" onclick="showPage('admin-calendar')">⚠ Kalender ${nextY} belum diinput</div>`;
     else ci.innerHTML=`<div class="cal-status cal-ok">${calS.txt}</div>`;
   }
