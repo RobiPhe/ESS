@@ -74,6 +74,26 @@ module.exports = async function handler(req, res) {
       if (!emp_nik || !leave_type || !dates || !dates.length)
         return res.status(400).json({ error: 'Data tidak lengkap' });
 
+      // Cegah pengajuan baru jika masih ada pengajuan berstatus pending / approved1 (menunggu approval)
+      const { data: existingPending, error: pendErr } = await supabase
+        .from('leaves')
+        .select('id, dates, status')
+        .eq('emp_nik', emp_nik)
+        .in('status', ['pending', 'approved1'])
+        .limit(1);
+      if (pendErr) throw pendErr;
+      if (existingPending && existingPending.length > 0) {
+        const p = existingPending[0];
+        const fmtD = d => {
+          const m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+          return m ? `${m[3]}-${m[2]}-${m[1]}` : d;
+        };
+        const tglStr = Array.isArray(p.dates) && p.dates.length ? p.dates.map(fmtD).join(', ') : '-';
+        return res.status(409).json({
+          error: `Anda sudah mengajukan cuti pada ${tglStr} dan status nya saat ini (menunggu approval), apabila anda ingin mengganti tanggal cuti silahkan di batalkan dan buat cuti baru`
+        });
+      }
+
       const id = require('crypto').randomUUID();
       const status = approver1_nik ? 'pending' : 'approved';
 
