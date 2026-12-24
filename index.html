@@ -2985,6 +2985,7 @@ async function resetEmpPass(nik,name){
 
 /* ══ EXPORT & TEMPLATE ══ */
 function toCSV(arr){return arr.map(v=>`"${String(v||'').replace(/"/g,'""')}"`).join(',')}
+function excelText(v){const s=String(v||'');return(!s||s==='-')?s:`="${s.replace(/"/g,'""')}"`;}
 function dlCSV(fn,rows){
   const blob=new Blob(['\uFEFF'+rows.join('\n')],{type:'text/csv;charset=utf-8;'});
   const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=fn;a.click();URL.revokeObjectURL(url);
@@ -3056,7 +3057,7 @@ function exportSupLeaveLog(){
   leaves.forEach(l=>{
     const e=emps.find(x=>x.nik===l.empNik)||{name:'-',dept:'-'};
     const cat=leaveCategory(l);
-    rows.push(toCSV([fmtDate(l.appliedAt),l.empNik,e.name,e.dept,l.leaveType,formatDates(l.dates),countWorkdays(l.dates||[]),cat.lbl,slMap[l.status]||l.status,l.processedAt?fmtDate(l.processedAt):'-',l.cancelReason||l.note||'']));
+    rows.push(toCSV([excelText(fmtDate(l.appliedAt)),l.empNik,e.name,e.dept,l.leaveType,excelText(formatDates(l.dates)),countWorkdays(l.dates||[]),cat.lbl,slMap[l.status]||l.status,l.processedAt?excelText(fmtDate(l.processedAt)):'-',l.cancelReason||l.note||'']));
   });
   dlCSV(`log_cuti_dept_${curYear}_${new Date().toISOString().slice(0,10)}.csv`,rows);
   toast(`✓ Export log ${leaves.length} pengajuan`);
@@ -3069,14 +3070,14 @@ function exportLeaves(){
   leaves.forEach(l=>{
     const e=emps.find(x=>x.nik===l.empNik)||{name:'-',dept:'-'};
     const cat=leaveCategory(l);const sl={pending:'Menunggu',approved1:'Menunggu L2',approved:'Disetujui',rejected:'Ditolak',cancelled:'Dibatalkan'}[l.status]||l.status;
-    rows.push(toCSV([fmtDate(l.appliedAt),l.empNik,e.name,e.dept,l.leaveType,formatDates(l.dates),countWorkdays(l.dates||[]),(l.dates||[]).length,cat.lbl,sl,l.reason||'',l.cancelReason||l.note||'']));
+    rows.push(toCSV([excelText(fmtDate(l.appliedAt)),l.empNik,e.name,e.dept,l.leaveType,excelText(formatDates(l.dates)),countWorkdays(l.dates||[]),(l.dates||[]).length,cat.lbl,sl,l.reason||'',l.cancelReason||l.note||'']));
   });
   dlCSV(`pengajuan_cuti_${new Date().toISOString().slice(0,10)}.csv`,rows);toast('✓ Export berhasil');
 }
 function exportBalance(){
   const emps=G('ess5_emps',[]);
   const rows=[toCSV(['NIK','Nama','Departemen','Status','Y1','Y2','Y3 (Akan Hangus)','Total Ann','Cuti Besar','Tgl Gabung','Tgl Jadi Tetap'])];
-  emps.forEach(e=>rows.push(toCSV([e.nik,e.name,e.dept,e.status,e.annY1||0,e.annY2||0,e.annY3||0,totalAnn(e),e.bigLeave||0,e.joinDate||'',e.permanentDate||''])));
+  emps.forEach(e=>rows.push(toCSV([e.nik,e.name,e.dept,e.status,e.annY1||0,e.annY2||0,e.annY3||0,totalAnn(e),e.bigLeave||0,e.joinDate?excelText(fmtDate(e.joinDate)):'',e.permanentDate?excelText(fmtDate(e.permanentDate)):''])));
   dlCSV(`saldo_cuti_${new Date().toISOString().slice(0,10)}.csv`,rows);toast('✓ Export berhasil');
 }
 function exportEmpFiltered(){
@@ -3107,7 +3108,7 @@ function exportBigLog(){
   const emps=G('ess5_emps',[]);
   const tl={accrual:'Akrual',used:'Digunakan',expired:'Hangus',warning:'Notifikasi Peringatan',ann_expired:'Ann Y3 Hangus'};
   const rows=[toCSV(['Tanggal','NIK','Nama','Tipe','Jumlah (Hari)','Keterangan'])];
-  log.forEach(l=>{const e=emps.find(x=>x.nik===l.empNik)||{name:'-'};rows.push(toCSV([fmtDate(l.date),l.empNik,e.name,tl[l.type]||l.type,l.amount||0,l.note||'']))});
+  log.forEach(l=>{const e=emps.find(x=>x.nik===l.empNik)||{name:'-'};rows.push(toCSV([excelText(fmtDate(l.date)),l.empNik,e.name,tl[l.type]||l.type,l.amount||0,l.note||'']))});
   dlCSV(`log_cuti_besar_${new Date().toISOString().slice(0,10)}.csv`,rows);toast('✓ Export log berhasil');
 }
 function downloadTemplate(){
