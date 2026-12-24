@@ -895,7 +895,16 @@ function buildApp(){
 /* MOBILE FILTER TOGGLE */
 function toggleFilterRow(tableId){
   const fr=document.querySelector(`#${tableId} .filter-row`);
-  if(fr)fr.classList.toggle('show');
+  if(!fr)return;
+  if(window.innerWidth<=768){
+    fr.classList.toggle('show');
+  }else{
+    fr.style.display=fr.style.display==='none'?'':'none';
+    if(fr.style.display!=='none'){
+      const inp=fr.querySelector('input[data-fkey],input,select');
+      if(inp)inp.focus();
+    }
+  }
 }
 
 /* MOBILE SIDEBAR */
@@ -1635,13 +1644,85 @@ function renderTeamLeave(){
       <td class="saldo-big"><b>${e.bigLeave||0}</b></td></tr>`).join('')}</tbody></table></div></div>`;
 }
 
-function renderAdminLeaves(){
+let alFilters={};
+function setALF(k,v){
+  alFilters[k]=v;
+  const active=document.activeElement;
+  let focusKey=null,cursorPos=0;
+  if(active&&active.dataset&&active.dataset.fkey){
+    focusKey=active.dataset.fkey;
+    cursorPos=active.selectionStart||0;
+  }
+  renderAdminLeaves();
+  if(focusKey){
+    const el=document.querySelector(`[data-fkey="${focusKey}"]`);
+    if(el){el.focus();try{el.setSelectionRange(cursorPos,cursorPos)}catch(_){}}
+  }
+}
+function resetALF(){alFilters={};renderAdminLeaves();}
+function getFilteredAdminLeaves(){
   const leaves=G('ess5_leaves',[]).sort((a,b)=>new Date(b.appliedAt)-new Date(a.appliedAt));
-  const emps=G('ess5_emps',[]);const el=document.getElementById('al-list');
-  if(!leaves.length){el.innerHTML=`<div class="empty"><div class="empty-ico">📋</div><div>Belum ada pengajuan</div></div>`;return}
-  el.innerHTML=`<div class="tw-wrap"><div class="tw-scroll"><table>
-    <thead><tr><th>Tgl Ajuan</th><th>NIK</th><th>Nama</th><th>Dept</th><th>Jenis</th><th>Tgl Cuti</th><th>Hr Kerja</th><th>Kategori</th><th>Status</th><th>Alasan</th><th>Catatan</th></tr></thead>
-    <tbody>${leaves.map(l=>{
+  const emps=G('ess5_emps',[]);
+  return leaves.filter(l=>{
+    const e=emps.find(x=>x.nik===l.empNik)||{name:'-',dept:'-'};
+    if(alFilters.appliedDate){
+      const ad=String(l.appliedAt||'').slice(0,10);
+      if(ad!==alFilters.appliedDate)return false;
+    }
+    if(alFilters.nik&&!String(l.empNik||'').toLowerCase().includes(alFilters.nik.toLowerCase()))return false;
+    if(alFilters.name&&!String(e.name||'').toLowerCase().includes(alFilters.name.toLowerCase()))return false;
+    if(alFilters.dept&&e.dept!==alFilters.dept)return false;
+    if(alFilters.type&&l.leaveType!==alFilters.type)return false;
+    if(alFilters.dateFrom||alFilters.dateTo){
+      const ds=l.dates||[];
+      const match=ds.some(d=>(!alFilters.dateFrom||d>=alFilters.dateFrom)&&(!alFilters.dateTo||d<=alFilters.dateTo));
+      if(!match)return false;
+    }
+    if(alFilters.cat){
+      if(leaveCategory(l).lbl!==alFilters.cat)return false;
+    }
+    if(alFilters.status&&l.status!==alFilters.status)return false;
+    if(alFilters.reason&&!String(l.reason||'').toLowerCase().includes(alFilters.reason.toLowerCase()))return false;
+    if(alFilters.note){
+      const noteTxt=l.cancelReason?('Batal: '+l.cancelReason):(l.reject2Reason||l.reject1Reason||l.approve2Note||l.approve1Note||'');
+      if(!noteTxt.toLowerCase().includes(alFilters.note.toLowerCase()))return false;
+    }
+    return true;
+  });
+}
+function renderAdminLeaves(){
+  const allLeaves=G('ess5_leaves',[]);
+  const el=document.getElementById('al-list');
+  if(!allLeaves.length){el.innerHTML=`<div class="empty"><div class="empty-ico">📋</div><div>Belum ada pengajuan</div></div>`;return}
+  const emps=G('ess5_emps',[]);
+  const depts=[...new Set(emps.map(e=>e.dept).filter(Boolean))].sort();
+  const leaves=getFilteredAdminLeaves();
+  const hasFilter=Object.values(alFilters).some(v=>Boolean(v));
+  const frEl=document.querySelector('#page-admin-leaves .filter-row');
+  const keepOpen=frEl&&frEl.classList.contains('show');
+  const wasHiddenDesktop=frEl&&frEl.style.display==='none';
+  el.innerHTML=`${hasFilter?`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:12px;color:var(--text2)"><span>Menampilkan <b>${leaves.length}</b> dari ${allLeaves.length} pengajuan</span><button class="btn btn-ghost btn-xs" onclick="resetALF()">🔄 Reset Filter</button></div>`:''}
+  <div class="tw-wrap"><div class="tw-scroll"><table>
+    <thead>
+      <tr><th>Tgl Ajuan</th><th>NIK</th><th>Nama</th><th>Dept</th><th>Jenis</th><th>Tgl Cuti</th><th>Hr Kerja</th><th>Kategori</th><th>Status</th><th>Alasan</th><th>Catatan</th></tr>
+      <tr class="filter-row ${keepOpen?'show':''}" ${wasHiddenDesktop?'style="display:none"':''}>
+        <th><input type="date" title="Filter Tgl Ajuan" onchange="setALF('appliedDate',this.value)" value="${alFilters.appliedDate||''}"></th>
+        <th><input placeholder="NIK..." oninput="setALF('nik',this.value)" data-fkey="al_nik" value="${alFilters.nik||''}"></th>
+        <th><input placeholder="Nama..." oninput="setALF('name',this.value)" data-fkey="al_name" value="${alFilters.name||''}"></th>
+        <th><select onchange="setALF('dept',this.value)"><option value="">Semua</option>${depts.map(d=>`<option ${alFilters.dept===d?'selected':''}>${d}</option>`).join('')}</select></th>
+        <th><select onchange="setALF('type',this.value)"><option value="">Semua</option><option value="Cuti Tahunan" ${alFilters.type==='Cuti Tahunan'?'selected':''}>Cuti Tahunan</option><option value="Cuti Besar" ${alFilters.type==='Cuti Besar'?'selected':''}>Cuti Besar</option></select></th>
+        <th><div style="display:flex;flex-direction:column;gap:3px">
+          <input type="date" title="Dari Tgl Cuti" style="font-size:10px;padding:3px 4px" onchange="setALF('dateFrom',this.value)" value="${alFilters.dateFrom||''}">
+          <input type="date" title="Sampai Tgl Cuti" style="font-size:10px;padding:3px 4px" onchange="setALF('dateTo',this.value)" value="${alFilters.dateTo||''}">
+        </div></th>
+        <th></th>
+        <th><select onchange="setALF('cat',this.value)"><option value="">Semua</option><option ${alFilters.cat==='Cuti Terencana'?'selected':''}>Cuti Terencana</option><option ${alFilters.cat==='Potong Cuti'?'selected':''}>Potong Cuti</option><option ${alFilters.cat==='Cuti Besar'?'selected':''}>Cuti Besar</option></select></th>
+        <th><select onchange="setALF('status',this.value)"><option value="">Semua</option><option value="pending" ${alFilters.status==='pending'?'selected':''}>Menunggu</option><option value="approved1" ${alFilters.status==='approved1'?'selected':''}>Menunggu L2</option><option value="approved" ${alFilters.status==='approved'?'selected':''}>Disetujui</option><option value="rejected" ${alFilters.status==='rejected'?'selected':''}>Ditolak</option><option value="cancelled" ${alFilters.status==='cancelled'?'selected':''}>Dibatalkan</option></select></th>
+        <th><input placeholder="Alasan..." oninput="setALF('reason',this.value)" data-fkey="al_reason" value="${alFilters.reason||''}"></th>
+        <th><input placeholder="Catatan..." oninput="setALF('note',this.value)" data-fkey="al_note" value="${alFilters.note||''}"></th>
+      </tr>
+    </thead>
+    <tbody>${leaves.length?leaves.map(l=>{
       const e=emps.find(x=>x.nik===l.empNik)||{name:'-',dept:'-'};
       const sb={pending:'b-pending',approved1:'b-yellow',approved:'b-approved',rejected:'b-rejected',cancelled:'b-cancelled'}[l.status]||'b-pending';
       const sl={pending:'Menunggu',approved1:'Menunggu L2',approved:'Disetujui',rejected:'Ditolak',cancelled:'Dibatalkan'}[l.status]||l.status;
@@ -1652,16 +1733,54 @@ function renderAdminLeaves(){
         <td><span class="badge ${sb}">${sl}</span></td>
         <td style="color:var(--text2);font-size:11px;max-width:160px">${l.reason||'-'}</td>
         <td style="color:var(--text2);font-size:11px;max-width:140px">${l.cancelReason?('Batal: '+l.cancelReason):(l.reject2Reason||l.reject1Reason||l.approve2Note||l.approve1Note||'-')}</td></tr>`;
-    }).join('')}</tbody></table></div></div>`;
+    }).join(''):`<tr><td colspan="11" style="text-align:center;padding:24px;color:var(--text2)">Tidak ada pengajuan yang sesuai filter</td></tr>`}</tbody></table></div></div>`;
 }
 
+let abFilters={};
+function setABF(k,v){
+  abFilters[k]=v;
+  const active=document.activeElement;
+  let focusKey=null,cursorPos=0;
+  if(active&&active.dataset&&active.dataset.fkey){
+    focusKey=active.dataset.fkey;
+    cursorPos=active.selectionStart||0;
+  }
+  renderAdminBalance();
+  if(focusKey){
+    const el=document.querySelector(`[data-fkey="${focusKey}"]`);
+    if(el){el.focus();try{el.setSelectionRange(cursorPos,cursorPos)}catch(_){}}
+  }
+}
+function resetABF(){abFilters={};renderAdminBalance();}
 function renderAdminBalance(){
-  const emps=G('ess5_emps',[]);const el=document.getElementById('ab-list');
-  el.innerHTML=`<div class="tw-wrap"><div class="tw-scroll"><table>
-    <thead><tr><th>NIK</th><th>Nama</th><th>Dept</th><th>Status</th>
-      <th style="color:var(--accent2)">Y1</th><th style="color:var(--yellow)">Y2</th><th style="color:var(--red)">Y3 ⚠</th>
-      <th>Total Ann</th><th style="color:var(--green)">Cuti Besar</th><th>Tgl Gabung</th><th>Tgl Tetap</th><th>Aksi</th></tr></thead>
-    <tbody>${emps.map(e=>`<tr>
+  const allEmps=G('ess5_emps',[]);const el=document.getElementById('ab-list');
+  const depts=[...new Set(allEmps.map(e=>e.dept).filter(Boolean))].sort();
+  const emps=allEmps.filter(e=>{
+    if(abFilters.nik&&!String(e.nik||'').toLowerCase().includes(abFilters.nik.toLowerCase()))return false;
+    if(abFilters.name&&!String(e.name||'').toLowerCase().includes(abFilters.name.toLowerCase()))return false;
+    if(abFilters.dept&&e.dept!==abFilters.dept)return false;
+    if(abFilters.status&&e.status!==abFilters.status)return false;
+    return true;
+  });
+  const hasFilter=Object.values(abFilters).some(v=>Boolean(v));
+  const frEl=document.querySelector('#page-admin-balance .filter-row');
+  const keepOpen=frEl&&frEl.classList.contains('show');
+  const wasHiddenDesktop=frEl&&frEl.style.display==='none';
+  el.innerHTML=`${hasFilter?`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:12px;color:var(--text2)"><span>Menampilkan <b>${emps.length}</b> dari ${allEmps.length} karyawan</span><button class="btn btn-ghost btn-xs" onclick="resetABF()">🔄 Reset Filter</button></div>`:''}
+  <div class="tw-wrap"><div class="tw-scroll"><table>
+    <thead>
+      <tr><th>NIK</th><th>Nama</th><th>Dept</th><th>Status</th>
+        <th style="color:var(--accent2)">Y1</th><th style="color:var(--yellow)">Y2</th><th style="color:var(--red)">Y3 ⚠</th>
+        <th>Total Ann</th><th style="color:var(--green)">Cuti Besar</th><th>Tgl Gabung</th><th>Tgl Tetap</th><th>Aksi</th></tr>
+      <tr class="filter-row ${keepOpen?'show':''}" ${wasHiddenDesktop?'style="display:none"':''}>
+        <th><input placeholder="NIK..." oninput="setABF('nik',this.value)" data-fkey="ab_nik" value="${abFilters.nik||''}"></th>
+        <th><input placeholder="Nama..." oninput="setABF('name',this.value)" data-fkey="ab_name" value="${abFilters.name||''}"></th>
+        <th><select onchange="setABF('dept',this.value)"><option value="">Semua</option>${depts.map(d=>`<option ${abFilters.dept===d?'selected':''}>${d}</option>`).join('')}</select></th>
+        <th><select onchange="setABF('status',this.value)"><option value="">Semua</option><option value="kontrak" ${abFilters.status==='kontrak'?'selected':''}>Kontrak</option><option value="tetap" ${abFilters.status==='tetap'?'selected':''}>Tetap</option></select></th>
+        <th colspan="8"></th>
+      </tr>
+    </thead>
+    <tbody>${emps.length?emps.map(e=>`<tr>
       <td>${e.nik}</td><td>${e.name}</td><td>${e.dept}</td><td style="text-transform:capitalize">${e.status}</td>
       <td class="saldo-y1"><b>${e.annY1||0}</b></td><td class="saldo-y2"><b>${e.annY2||0}</b></td>
       <td class="saldo-y3"><b>${e.annY3||0}</b></td><td class="c-blue"><b>${totalAnn(e)}</b></td>
@@ -1669,7 +1788,7 @@ function renderAdminBalance(){
       <td style="font-size:12px;color:var(--text2)">${fmtDate(e.joinDate)}</td>
       <td style="font-size:12px;color:var(--text2)">${fmtDate(e.permanentDate)}</td>
       <td><button class="btn btn-ghost btn-xs" onclick="openEditBal('${e.nik}')">Edit</button></td>
-    </tr>`).join('')}</tbody></table></div></div>`;
+    </tr>`).join(''):`<tr><td colspan="12" style="text-align:center;padding:24px;color:var(--text2)">Tidak ada karyawan yang sesuai filter</td></tr>`}</tbody></table></div></div>`;
 }
 
 /* ══ SUPERVISOR — PER DEPT DISPLAY ══ */
@@ -2944,7 +3063,7 @@ function exportSupLeaveLog(){
 }
 
 function exportLeaves(){
-  const leaves=G('ess5_leaves',[]).sort((a,b)=>new Date(b.appliedAt)-new Date(a.appliedAt));
+  const leaves=getFilteredAdminLeaves();
   const emps=G('ess5_emps',[]);
   const rows=[toCSV(['Tgl Ajuan','NIK','Nama','Departemen','Jenis Cuti','Tanggal Cuti','Hari Kerja','Hari Kalender','Kategori','Status','Alasan','Catatan'])];
   leaves.forEach(l=>{
