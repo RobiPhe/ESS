@@ -119,7 +119,7 @@ module.exports = async function handler(req, res) {
 
     // ── PUT: Approve / Reject / Cancel ───────────────────
     if (req.method === 'PUT') {
-      const { id, action, reason, used_y1, used_y2, used_y3 } = req.body || {};
+      const { id, action, reason, used_y1, used_y2, used_y3, cancel_dates } = req.body || {};
       if (!id || !action)
         return res.status(400).json({ error: 'ID dan action wajib' });
 
@@ -136,7 +136,7 @@ module.exports = async function handler(req, res) {
       // Ambil kondisi pengajuan saat ini (validasi tahap approval)
       const { data: curArr, error: curErr } = await supabase
         .from('leaves')
-        .select('status,approver2_nik')
+        .select('status,emp_nik,leave_type,dates,reason,approver1_nik,approver1_name,approver1_pos,approver2_nik,approver2_name,approver2_pos,applied_at')
         .eq('id', id)
         .limit(1);
       if (curErr) throw curErr;
@@ -178,6 +178,54 @@ module.exports = async function handler(req, res) {
           reject2_reason: note,
         };
       } else if (action === 'cancel') {
+        const curDates = Array.isArray(cur.dates) ? cur.dates : [];
+        const reqCancel = Array.isArray(cancel_dates) ? cancel_dates : [];
+        const cancelledList = reqCancel.length ? curDates.filter(d => reqCancel.includes(d)) : curDates;
+        const remainingDates = curDates.filter(d => !cancelledList.includes(d));
+
+        if (reqCancel.length > 0 && cancelledList.length === 0) {
+          return res.status(400).json({ error: 'Tanggal yang dipilih tidak ditemukan dalam pengajuan' });
+        }
+
+        // Pembatalan sebagian (masih ada tanggal yang aktif)
+        if (remainingDates.length > 0 && cancelledList.length > 0) {
+          const toInt = v => (Number.isInteger(v) && v >= 0) ? v : null;
+          const u1 = toInt(used_y1), u2 = toInt(used_y2), u3 = toInt(used_y3);
+          const hasUsed = cur.status === 'approved' && u1 !== null && u2 !== null && u3 !== null;
+          const activeUpdate = hasUsed ? { dates: remainingDates, used_y1: u1, used_y2: u2, used_y3: u3 } : { dates: remainingDates };
+
+          let { error: upErr } = await supabase.from('leaves').update(activeUpdate).eq('id', id);
+          if (upErr && hasUsed && /used_y/i.test(upErr.message || '')) {
+            ({ error: upErr } = await supabase.from('leaves').update({ dates: remainingDates }).eq('id', id));
+          }
+          if (upErr) throw upErr;
+
+          // Catat riwayat pembatalan sebagian sebagai entri cancelled terpisah untuk audit
+          const cancelledId = require('crypto').randomUUID();
+          await supabase.from('leaves').insert({
+            id: cancelledId,
+            emp_nik: cur.emp_nik,
+            leave_type: cur.leave_type,
+            dates: cancelledList,
+            reason: cur.reason || '',
+            status: 'cancelled',
+            approver1_nik: cur.approver1_nik,
+            approver1_name: cur.approver1_name,
+            approver1_pos: cur.approver1_pos,
+            approver2_nik: cur.approver2_nik || null,
+            approver2_name: cur.approver2_name || null,
+            approver2_pos: cur.approver2_pos || null,
+            approve1_note: '',
+            approve2_note: '',
+            applied_at: cur.applied_at || now,
+            cancelled_at: now,
+            cancel_reason: note,
+          });
+
+          return res.status(200).json({ ok: true, partial: true, status: cur.status, remainingDates, cancelledDates: cancelledList, cancelledId });
+        }
+
+        // Pembatalan penuh (semua hari dibatalkan)
         update = {
           status:        'cancelled',
           cancelled_at:  now,
